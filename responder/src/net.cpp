@@ -1,7 +1,10 @@
 #include "net.hpp"
 
 #include <algorithm>
+#include <cerrno>
+#include <cstdio>
 #include <cstdlib>
+#include <sys/random.h>
 
 namespace nt {
 
@@ -119,6 +122,45 @@ uint32_t csum_add(uint32_t sum, const uint8_t* data, size_t len) {
 uint16_t csum_fold(uint32_t sum) {
     while (sum >> 16) sum = (sum & 0xffff) + (sum >> 16);
     return uint16_t(~sum);
+}
+
+void Rng::refill() {
+    size_t got = 0;
+    auto* p = reinterpret_cast<uint8_t*>(buf_);
+    while (got < sizeof buf_) {
+        ssize_t n = getrandom(p + got, sizeof buf_ - got, 0);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            std::perror("nt-responder: getrandom");
+            std::abort();
+        }
+        got += size_t(n);
+    }
+    pos_ = 0;
+}
+
+uint64_t siphash(const SipKey& key, const uint8_t* in, size_t len) {
+    auto rotl = [](uint64_t x, int b) { return (x << b) | (x >> (64 - b)); };
+    uint64_t v0 = 0x736f6d6570736575ULL ^ key.k0, v1 = 0x646f72616e646f6dULL ^ key.k1;
+    uint64_t v2 = 0x6c7967656e657261ULL ^ key.k0, v3 = 0x7465646279746573ULL ^ key.k1;
+    auto round = [&] {
+        v0 += v1; v1 = rotl(v1, 13); v1 ^= v0; v0 = rotl(v0, 32);
+        v2 += v3; v3 = rotl(v3, 16); v3 ^= v2;
+        v0 += v3; v3 = rotl(v3, 21); v3 ^= v0;
+        v2 += v1; v1 = rotl(v1, 17); v1 ^= v2; v2 = rotl(v2, 32);
+    };
+    size_t end = len - len % 8;
+    for (size_t i = 0; i < end; i += 8) {
+        uint64_t m = 0;
+        for (int b = 0; b < 8; ++b) m |= uint64_t(in[i + b]) << (8 * b);
+        v3 ^= m; round(); round(); v0 ^= m;
+    }
+    uint64_t last = uint64_t(len) << 56;
+    for (size_t b = 0; b < len % 8; ++b) last |= uint64_t(in[end + b]) << (8 * b);
+    v3 ^= last; round(); round(); v0 ^= last;
+    v2 ^= 0xff;
+    round(); round(); round(); round();
+    return v0 ^ v1 ^ v2 ^ v3;
 }
 
 }  // namespace nt

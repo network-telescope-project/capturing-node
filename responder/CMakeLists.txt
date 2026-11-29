@@ -13,6 +13,8 @@ option(NT_STATIC "Link a fully static binary" OFF)
 add_executable(nt-responder
     src/main.cpp
     src/engine.cpp
+    src/eventlog.cpp
+    src/live.cpp
     src/packet.cpp
     src/pcap_io.cpp
     src/net.cpp
