@@ -1,4 +1,4 @@
-// Parsing of captured frames into IPv4/TCP fields, and building of our SYN-ACK / RST replies.
+// Parsing of captured frames into IPv4/TCP fields, and building of responder's replies
 #pragma once
 
 #include <cstddef>
@@ -14,7 +14,9 @@ constexpr int kLinkRaw = 101;
 constexpr int kLinkLinuxSll = 113;
 constexpr int kLinkLinuxSll2 = 276;
 
-enum TcpFlag : uint8_t { kFin = 0x01, kSyn = 0x02, kRst = 0x04, kPsh = 0x08, kAck = 0x10, kUrg = 0x20 };
+enum TcpFlag : uint8_t {
+    kFin = 0x01, kSyn = 0x02, kRst = 0x04, kPsh = 0x08, kAck = 0x10, kUrg = 0x20, kEce = 0x40, kCwr = 0x80
+};
 
 struct TcpPacket {
     const uint8_t* ip = nullptr;   // start of the IPv4 header in the capture buffer
@@ -25,38 +27,61 @@ struct TcpPacket {
     uint32_t seq = 0, ack = 0;
     uint16_t ip_id = 0;
     uint8_t ttl = 0;
+    uint8_t ip_ecn = 0;             // the ECN bits of the IPv4 TOS byte
     uint8_t flags = 0;
+    uint8_t tcp_res = 0;            // the 4 reserved bits in front of the flags
     uint16_t window = 0;
     uint8_t ip_hl = 0, tcp_hl = 0;  // header lengths in bytes
     uint32_t payload_len = 0;       // on the wire (may be more than was captured)
     const uint8_t* tcp_opts = nullptr;
     uint8_t tcp_opts_len = 0;
 
-    // Spoki (packet.cpp): IP ID 54321 || TTL > 200 || no TCP options
+    // r-irregular: IP ID 54321 || TTL > 200 || no TCP options
     bool irregular() const { return ip_id == 54321 || ttl > 200 || tcp_hl == 20; }
     bool has(uint8_t f) const { return (flags & f) != 0; }
 };
 
 enum class ParseResult { kOk, kNotIpv4, kNotTcp, kFragment, kMalformed };
 
-// Locates the IPv4 header behind the link layer header.
+// Locates the IPv4 header behind the link layer header
 const uint8_t* skip_link_header(int linktype, const uint8_t* frame, uint32_t caplen, uint32_t& ip_caplen);
 
 ParseResult parse_ipv4_tcp(const uint8_t* ip, uint32_t caplen, TcpPacket& out);
 
-// irregular: no TCP options, window 65535 (what Spoki sends); regular: shaped like a Linux SYN-ACK
-enum class SynAckProfile { kIrregular, kRegular };
+struct TcpOptions {
+    bool sack_perm = false;
+    bool wscale = false;
+    bool ts = false;
+    uint32_t ts_val = 0;
+};
+TcpOptions parse_tcp_options(const TcpPacket& p);
 
-struct CraftParams {
-    SynAckProfile profile = SynAckProfile::kIrregular;
+// True when the TCP checksum is correct or when it cannot be checked (packet not captured whole)
+bool tcp_checksum_ok(const TcpPacket& p);
+
+// One IPv4/TCP packet responder sends
+struct Segment {
+    uint32_t saddr = 0, daddr = 0;
+    uint16_t sport = 0, dport = 0;
+    uint32_t seq = 0, ack = 0;
+    uint8_t flags = 0;
+    uint16_t window = 0;
+    bool df = false;
     uint8_t ttl = 64;
+    uint16_t ip_id = 0;
+    const uint8_t* opts = nullptr;
+    size_t opts_len = 0;  // a multiple of 4, at most 40
 };
 
 constexpr size_t kMaxReplyLen = 20 + 60;
 
-// Both return the packet length; buf must hold kMaxReplyLen bytes.
-size_t build_synack(uint8_t* buf, const TcpPacket& syn, const CraftParams& p, Rng& rng);
-size_t build_rst(uint8_t* buf, uint32_t saddr, uint32_t daddr, uint16_t sport, uint16_t dport, uint32_t seq,
-                 const CraftParams& p, Rng& rng);
+// Returns the packet length; buf must hold kMaxReplyLen bytes. Both checksums are filled in.
+size_t build_segment(uint8_t* buf, const Segment& s);
+
+// TCP options as Linux (tcp_options_write)
+// SYN-ACK: MSS always, SACK / timestamps / window scale only if the SYN offered them
+size_t linux_synack_options(uint8_t* out, const TcpOptions& syn, uint16_t mss, uint8_t wscale, uint32_t ts_val);
+// Other segments of a connection with timestamps: NOP NOP TS
+size_t linux_ts_option(uint8_t* out, uint32_t ts_val, uint32_t ts_ecr);
 
 }  // namespace nt

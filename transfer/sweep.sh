@@ -6,7 +6,8 @@
 # Never touches a file that is still being written:
 #   - a file held open by any process (fuser) is skipped; if it has also not been modified
 #     for 2x DURATION it is only reported (dumpcap hung?), never moved
-#   - while dumpcap runs, the newest file is skipped even if fuser reports it closed
+#   - while dumpcap runs, the newest PCAP is skipped even if fuser reports it closed; the same for
+#     nt-responder and the newest responder_*.tsv (its event log)
 #   - files modified less than SWEEP_MIN_AGE seconds ago are skipped
 
 set -euo pipefail
@@ -69,21 +70,26 @@ send_file() {
     return "${rc}"
 }
 
-mapfile -t files < <(find "${DATA_DIR}" -maxdepth 1 -type f \( -name '*.pcap' -o -name 'branches_*.tsv' \) -printf '%T@ %p\n' | sort -n | cut -d' ' -f2-)
+mapfile -t files < <(find "${DATA_DIR}" -maxdepth 1 -type f \( -name '*.pcap' -o -name 'branches_*.tsv' -o -name 'responder_*.tsv' \) -printf '%T@ %p\n' | sort -n | cut -d' ' -f2-)
 
 if [[ ${#files[@]} -eq 0 ]]; then
-    log_info "No PCAP files in ${DATA_DIR}"
+    log_info "No files to send in ${DATA_DIR}"
     exit 0
 fi
 
 newest=""
+newest_log=""
 for filepath in "${files[@]}"; do
     if [[ "${filepath}" == *.pcap ]]; then
         newest="${filepath}"
+    elif [[ "${filepath##*/}" == responder_*.tsv ]]; then
+        newest_log="${filepath}"
     fi
 done
 dumpcap_running=0
 pgrep -x dumpcap >/dev/null && dumpcap_running=1
+responder_running=0
+pgrep -x nt-responder >/dev/null && responder_running=1
 
 now=$(date +%s)
 sent=0
@@ -102,6 +108,9 @@ for filepath in "${files[@]}"; do
     fi
 
     if [[ ${dumpcap_running} -eq 1 && "${filepath}" == "${newest}" ]]; then
+        continue
+    fi
+    if [[ ${responder_running} -eq 1 && "${filepath}" == "${newest_log}" ]]; then
         continue
     fi
 

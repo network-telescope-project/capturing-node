@@ -1,0 +1,49 @@
+[Unit]
+Description=Network Telescope Responder (answers the r-irregular and r-regular addresses)
+After=network-online.target nt-nic-tuning.service nt-file-detector.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/network-telescope/capturing-node.env
+Environment=NT_RESPONDER_MARK=20052
+WorkingDirectory=@PROJECT_ROOT@
+
+ExecCondition=/usr/bin/test "${RESPONDER_MODE}" != off
+ExecStartPre=+@PROJECT_ROOT@/responder/firewall.sh start "${R_IRREGULAR_ADDRS},${R_REGULAR_ADDRS}" ${NT_RESPONDER_MARK}
+ExecStart=@PROJECT_ROOT@/responder/run.sh
+ExecStopPost=+@PROJECT_ROOT@/responder/firewall.sh stop
+ExecStopPost=-/bin/rm -f /run/nt-metrics/nt_responder.prom
+Restart=always
+RestartSec=5
+
+User=nt-capture
+Group=nt-capture
+
+# AF_PACKET receive ring and raw socket (CAP_NET_RAW), SO_MARK (CAP_NET_ADMIN)
+AmbientCapabilities=CAP_NET_RAW CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_RAW CAP_NET_ADMIN
+
+# CPU affinity
+# CPUAffinity=2-7
+Nice=-5
+
+# The connection table is capped (RESPONDER_MAX_CONNS, ~25 MB at the default) - this only protects dumpcap
+MemoryMax=512M
+LimitNOFILE=65536
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/network-telescope/data/raw
+# /run/nt-metrics, read by prometheus-node-exporter (shared with nt-metrics.service)
+RuntimeDirectory=nt-metrics
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=nt-responder
+
+[Install]
+WantedBy=multi-user.target

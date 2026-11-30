@@ -85,7 +85,7 @@ trap 'rm -f "${LOCK_FILE}"; log_info "Stopped."' EXIT
 
 mkdir -p "${DATA_DIR}"
 
-log_info "Watching '${DATA_DIR}' for closed PCAP files (mode=${TRANSFER_MODE})"
+log_info "Watching '${DATA_DIR}' for closed PCAP and responder log files (mode=${TRANSFER_MODE})"
 [[ "${TRANSFER_MODE}" == "remote" ]] && log_info "Remote target: ${REMOTE_USER}@${TUNNEL_HOST}:${REMOTE_PORT}"
 
 INOTIFY_CMD=(inotifywait -m -e close_write -q --format '%w%f' "${DATA_DIR}")
@@ -95,7 +95,10 @@ if [[ -n "${DETECTOR_CPUS}" ]]; then
 fi
 
 "${INOTIFY_CMD[@]}" | while IFS= read -r filepath; do
-    [[ "${filepath}" == *.pcap || "${filepath##*/}" == branches_*.tsv ]] || continue
+    case "${filepath##*/}" in
+        *.pcap|branches_*.tsv|responder_*.tsv) ;;
+        *) continue ;;
+    esac
 
     log_info "Closed: ${filepath}"
     transfer_file "${filepath}" || log_err "ERROR: transfer_file failed for ${filepath}"
