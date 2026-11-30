@@ -129,8 +129,10 @@ private:
     };
     struct Timer { ConnKey key; TimeNs due; uint64_t gen; };
 
-    // Target_key {scanner IP, irregular?}; RSTs use the regular key
-    static uint64_t target(uint32_t ip, bool irregular) { return uint64_t(ip) << 1 | (irregular ? 1 : 0); }
+    // The gate's target_key {scanner_IP, irregular_packet?, branch}; RST uses regular_packet key
+    static uint64_t target(uint32_t ip, bool irregular_syn, Branch b) {
+        return uint64_t(ip) << 3 | uint64_t(b) << 1 | (irregular_syn ? 1 : 0);
+    }
     static ConnKey conn_key(const TcpPacket& p, Branch b) {
         return b == Branch::kRegular ? ConnKey{p.saddr, p.daddr, p.sport, p.dport} : ConnKey{p.saddr, 0, p.sport, 0};
     }

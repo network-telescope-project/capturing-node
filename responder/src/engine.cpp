@@ -107,8 +107,8 @@ void Engine::advance(TimeNs now) {
 }
 
 void Engine::fire_rst(TimeNs now, const ConnKey& key, Conn& c) {
-    // A reply to the same target is still queued -> this RST is dropped, not queued
-    if (!claim_target(target(key.peer_ip, false))) { ++stats_.rst_gated; return; }
+    // A reply to the same target (in this branch) is still queued -> this RST is dropped, not queued
+    if (!claim_target(target(key.peer_ip, false, c.branch))) { ++stats_.rst_gated; return; }
     Segment s;
     s.saddr = c.our_ip;
     s.daddr = key.peer_ip;
@@ -190,7 +190,7 @@ void Engine::on_syn(TimeNs now, const TcpPacket& p, Branch b) {
     ++stats_.syn;
     bool irregular = p.irregular();
     if (irregular) ++stats_.syn_irregular;
-    if (!claim_target(target(p.saddr, irregular))) { ++stats_.syn_gated; return; }  // not queued, just not answered
+    if (!claim_target(target(p.saddr, irregular, b))) { ++stats_.syn_gated; return; }  // not queued, just not answered
 
     Segment s;
     s.saddr = p.daddr;
@@ -290,7 +290,7 @@ void Engine::on_regular_segment(TimeNs now, const TcpPacket& p, Conn& c) {
     }
     uint8_t buf[kMaxReplyLen];
     size_t blen = build_segment(buf, s);
-    // Not gated ()a proven connection cannot be forged)
+    // Not gated (a proven connection can be forged only by a blind guess, ~1 in 90 (in 3s window): kProofTicks)
     if (send(now, now, Branch::kRegular, Action::kAck, buf, blen)) ++stats_.acks_sent;
 }
 

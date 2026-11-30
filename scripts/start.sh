@@ -201,6 +201,78 @@ check_or_start_service nt-sweep.timer
 check_or_start_service nt-metrics.timer
 check_or_start_service prometheus-node-exporter
 
+# --Responder-----------------------------------------------------------------
+RESPONDER_BIN="$(dirname "${SCRIPT_DIR}")/responder/bin/nt-responder"
+RESPONDER_METRICS="/run/nt-metrics/nt_responder.prom"
+RESPONDER_MODE="${RESPONDER_MODE:-dry-run}"
+responder_metric() { awk -v m="$1" '$1 == m {print int($2); exit}' "${RESPONDER_METRICS}" 2>/dev/null || true; }
+
+case "${RESPONDER_MODE}" in
+    off)
+        if systemctl is-active --quiet nt-responder || systemctl is-enabled --quiet nt-responder 2>/dev/null; then
+            systemctl disable --now nt-responder > /dev/null 2>&1 || true
+            warn "RESPONDER_MODE=off: the responder was stopped and disabled"
+        fi
+        ok "Responder off: the answered addresses are silent like the passive ones"
+        ;;
+    dry-run|live)
+        if [[ ! -x "${RESPONDER_BIN}" ]]; then
+            err "Responder binary missing: ${RESPONDER_BIN} (responder/README.md, then re-run setup.sh)"
+            ERRORS=$(( ERRORS + 1 ))
+        elif [[ -z "${R_IRREGULAR_ADDRS:-}${R_REGULAR_ADDRS:-}" ]]; then
+            warn "No answered addresses (R_IRREGULAR_ADDRS / R_REGULAR_ADDRS are empty): the responder does not run"
+        else
+            systemctl is-enabled --quiet nt-responder 2>/dev/null || systemctl enable nt-responder > /dev/null 2>&1 || true
+            if systemctl is-active --quiet nt-responder; then
+                STARTED=$(date -d "$(systemctl show -p ActiveEnterTimestamp --value nt-responder)" +%s 2>/dev/null || echo 0)
+                if [[ $(stat -c %Y "${ENV_FILE}") -gt ${STARTED} ]]; then
+                    systemctl restart nt-responder && warn "nt-responder restarted: ${ENV_FILE} changed since it started"
+                fi
+            fi
+            check_or_start_service nt-responder
+
+            if nft list table ip nt_responder &>/dev/null; then
+                ok "Kernel kept out of the answered addresses (nftables table nt_responder)"
+            else
+                err "nftables table nt_responder is missing: the kernel would reset the responder's connections (journalctl -u nt-responder)"
+                ERRORS=$(( ERRORS + 1 ))
+            fi
+
+            for _ in $(seq 1 10); do
+                [[ -f "${RESPONDER_METRICS}" ]] && break
+                sleep 1
+            done
+            UPDATED=$(responder_metric nt_responder_updated_seconds)
+            if [[ -z "${UPDATED}" ]]; then
+                err "Responder metrics missing (${RESPONDER_METRICS}) - journalctl -u nt-responder"
+                ERRORS=$(( ERRORS + 1 ))
+            elif [[ $(( $(date +%s) - UPDATED )) -gt 60 ]]; then
+                err "Responder metrics not updated for $(( $(date +%s) - UPDATED )) s: is nt-responder stuck?"
+                ERRORS=$(( ERRORS + 1 ))
+            else
+                DRY=$(responder_metric nt_responder_dry_run)
+                SENT=$(responder_metric nt_responder_packets_sent_total)
+                FAILED=$(responder_metric nt_responder_send_failures_total)
+                DROPS=$(responder_metric nt_responder_ring_drops_total)
+                if [[ "${RESPONDER_MODE}" == "live" && "${DRY}" != "0" ]] || [[ "${RESPONDER_MODE}" == "dry-run" && "${DRY}" != "1" ]]; then
+                    err "Responder runs in the other mode than RESPONDER_MODE=${RESPONDER_MODE}: systemctl restart nt-responder"
+                    ERRORS=$(( ERRORS + 1 ))
+                elif [[ "${RESPONDER_MODE}" == "live" ]]; then
+                    ok "Responder LIVE: ${SENT} packet(s) sent since its start (r-irregular: ${R_IRREGULAR_ADDRS:-none}, r-regular: ${R_REGULAR_ADDRS:-none})"
+                else
+                    ok "Responder in DRY-RUN: nothing is sent, ${SENT} reply(s) decided and logged since its start"
+                fi
+                [[ "${FAILED:-0}" -eq 0 ]] || warn "Responder: the kernel refused ${FAILED} packet(s) - journalctl -u nt-responder"
+                [[ "${DROPS:-0}" -eq 0 ]] || warn "Responder: ${DROPS} packet(s) lost in its receive ring (more traffic than it handles)"
+            fi
+        fi
+        ;;
+    *)
+        err "RESPONDER_MODE must be off, dry-run or live (is '${RESPONDER_MODE}' in ${ENV_FILE})"
+        ERRORS=$(( ERRORS + 1 ))
+        ;;
+esac
+
 systemctl start nt-metrics.service || true
 if [[ "$(curl -s --max-time 5 http://127.0.0.1:9100/metrics)" == *nt_capture_running* ]]; then
     ok "node-exporter answers, with this node's own metrics"

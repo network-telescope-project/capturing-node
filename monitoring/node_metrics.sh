@@ -21,6 +21,7 @@ services() {
         units+=(wg-quick@wg-nt.service)
         [[ "${WG_WRAPPER:-tcp}" == "tcp" ]] && units+=(nt-wstunnel.service)
     fi
+    [[ "${RESPONDER_MODE:-dry-run}" == "off" ]] || units+=(nt-responder.service)
     echo "# HELP nt_unit_active Whether the service is running"
     echo "# TYPE nt_unit_active gauge"
     for unit in "${units[@]}"; do

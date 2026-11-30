@@ -153,7 +153,7 @@ if [[ "${PROJECT_ROOT}" == /home/* || "${PROJECT_ROOT}" == /root/* ]]; then
 fi
 
 # --Dependencies--------------------------------------------------------------
-SYSTEM_DEPS=("wireshark-common" "python3" "inotify-tools" "psmisc" "prometheus-node-exporter" "openssh-client" "rsync" "ethtool" "util-linux" "cpufrequtils" "net-tools" "procps" "curl" "jq" "ufw" "wireguard-tools")
+SYSTEM_DEPS=("wireshark-common" "python3" "inotify-tools" "psmisc" "prometheus-node-exporter" "openssh-client" "rsync" "ethtool" "util-linux" "cpufrequtils" "net-tools" "procps" "curl" "jq" "ufw" "wireguard-tools" "nftables")
 MISSING_DEPS=()
 
 log "Auditing CAPTURE node dependencies..."
@@ -432,6 +432,22 @@ if [[ -n "${NETS}" ]]; then
     fi
 fi
 
+# --Responder settings-----------------------------------------------------
+for setting in RESPONDER_MODE=dry-run RESPONDER_MAX_PPS=2000 RESPONDER_MAX_CONNS=250000; do
+    grep -q "^${setting%%=*}=" "${ENV_FILE}" || set_env "${setting%%=*}" "${setting#*=}"
+done
+RESPONDER_MODE=$(env_value RESPONDER_MODE)
+if [[ ! "${RESPONDER_MODE}" =~ ^(off|dry-run|live)$ ]]; then
+    err "RESPONDER_MODE in ${ENV_FILE} must be off, dry-run or live (is '${RESPONDER_MODE}')."
+    exit 1
+fi
+for setting in RESPONDER_MAX_PPS RESPONDER_MAX_CONNS; do
+    if [[ ! "$(env_value "${setting}")" =~ ^[1-9][0-9]*$ ]]; then
+        err "${setting} in ${ENV_FILE} must be a positive number."
+        exit 1
+    fi
+done
+
 # --Prometheus node exporter tuning----------------------------------------
 log "Configuring prometheus-node-exporter..."
 PROM_OVERRIDE_DIR="/etc/systemd/system/prometheus-node-exporter.service.d"
@@ -493,9 +509,11 @@ UNIT_FILES=(
     transfer/nt-sweep.timer
     monitoring/nt-metrics.service
     monitoring/nt-metrics.timer
+    responder/nt-responder.service
 )
 
-chmod +x "${PROJECT_ROOT}/capture/capture.sh" "${PROJECT_ROOT}"/transfer/{file_detector,sweep}.sh "${PROJECT_ROOT}/monitoring/node_metrics.sh" "${SCRIPT_DIR}/start.sh"
+chmod +x "${PROJECT_ROOT}/capture/capture.sh" "${PROJECT_ROOT}"/transfer/{file_detector,sweep}.sh "${PROJECT_ROOT}/monitoring/node_metrics.sh" "${SCRIPT_DIR}/start.sh" \
+    "${PROJECT_ROOT}"/responder/{run,firewall}.sh
 
 # Patch CPU affinity into unit files
 for unit_file in "${UNIT_FILES[@]}"; do
@@ -511,6 +529,7 @@ done
 
 # Patch capture CPUs
 sed -i "s|^# CPUAffinity=2-7|CPUAffinity=${CAPTURE_CPUS}|" /etc/systemd/system/nt-capture.service
+sed -i "s|^# CPUAffinity=2-7|CPUAffinity=${CAPTURE_CPUS}|" /etc/systemd/system/nt-responder.service
 sed -i "s|^# CPUAffinity=0-1|CPUAffinity=${MGMT_CPUS}|" /etc/systemd/system/nt-file-detector.service
 sed -i "s|^# CPUAffinity=0-1|CPUAffinity=${MGMT_CPUS}|" /etc/systemd/system/nt-sweep.service
 sed -i "s|^# CPUAffinity=0-1|CPUAffinity=${MGMT_CPUS}|" /etc/systemd/system/nt-metrics.service
@@ -520,7 +539,23 @@ systemctl enable nt-capture nt-file-detector nt-sweep.timer nt-metrics.timer
 systemctl try-restart nt-sweep.timer
 systemctl restart nt-metrics.timer
 
-for unit in nt-file-detector nt-capture; do
+RESPONDER_BIN="${PROJECT_ROOT}/responder/bin/nt-responder"
+if [[ "${RESPONDER_MODE}" == "off" ]]; then
+    systemctl disable --now nt-responder > /dev/null 2>&1 || true
+    ok "Responder off (RESPONDER_MODE=off): the answered addresses stay silent like the passive ones."
+elif [[ -z "$(env_value R_IRREGULAR_ADDRS)$(env_value R_REGULAR_ADDRS)" ]]; then
+    systemctl disable --now nt-responder > /dev/null 2>&1 || true
+    warn "No answered addresses (R_IRREGULAR_ADDRS / R_REGULAR_ADDRS are empty): the responder is not enabled."
+elif [[ ! -x "${RESPONDER_BIN}" ]]; then
+    systemctl disable --now nt-responder > /dev/null 2>&1 || true
+    warn "Responder binary missing: ${RESPONDER_BIN} - the responder is not enabled."
+    warn "  Build it where Docker runs (responder/build.sh), copy it here (responder/README.md) and re-run setup.sh."
+else
+    systemctl enable nt-responder > /dev/null 2>&1
+    ok "Responder enabled: RESPONDER_MODE=${RESPONDER_MODE}, at most $(env_value RESPONDER_MAX_PPS) packets/s (start.sh starts it)."
+fi
+
+for unit in nt-file-detector nt-capture nt-responder; do
     if systemctl is-active --quiet "${unit}"; then
         warn "${unit} is already running - restart it to apply the updated unit file/scripts: systemctl restart ${unit}"
     fi
