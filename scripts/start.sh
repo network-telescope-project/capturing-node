@@ -16,7 +16,7 @@ NT_GROUP="nt-capture"
 
 # --Helpers-------------------------------------------------------------------
 log()  { echo "[*] $*"; }
-warn() { echo -e "\033[1;33m[i]\033[0m $*"; }
+warn() { echo -e "\033[1;33m[!]\033[0m $*"; }
 ok()   { echo -e "\033[1;32m[+]\033[0m $*"; }
 err()  { echo -e "\033[1;31m[x]\033[0m $*"; }
 require_root() {
@@ -217,7 +217,7 @@ case "${RESPONDER_MODE}" in
         ;;
     dry-run|live)
         if [[ ! -x "${RESPONDER_BIN}" ]]; then
-            err "Responder binary missing: ${RESPONDER_BIN} (responder/README.md, then re-run setup.sh)"
+            err "Responder binary missing: ${RESPONDER_BIN} - re-run setup.sh, which builds it (output: /var/log/nt-setup.log)"
             ERRORS=$(( ERRORS + 1 ))
         elif [[ -z "${R_IRREGULAR_ADDRS:-}${R_REGULAR_ADDRS:-}" ]]; then
             warn "No answered addresses (R_IRREGULAR_ADDRS / R_REGULAR_ADDRS are empty): the responder does not run"
