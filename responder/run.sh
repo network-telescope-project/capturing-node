@@ -19,7 +19,7 @@ METRICS_FILE="${METRICS_FILE:-/run/nt-metrics/nt_responder.prom}"
 
 fail() { echo "[responder] ERROR: $*" >&2; exit 1; }
 
-[[ -x "${BIN}" ]] || fail "${BIN} is missing: build it (responder/build.sh) and copy it to the node (responder/README.md)"
+[[ -x "${BIN}" ]] || fail "${BIN} is missing: re-run scripts/setup.sh, which builds it"
 [[ -n "${INTERFACE}" && "${INTERFACE}" != "lo" ]] || fail "INTERFACE is not set in the env file"
 [[ -n "${R_IRREGULAR_ADDRS}${R_REGULAR_ADDRS}" ]] || fail "R_IRREGULAR_ADDRS and R_REGULAR_ADDRS are empty: nothing to answer"
 [[ "${RESPONDER_MAX_PPS}" =~ ^[1-9][0-9]*$ ]] || fail "RESPONDER_MAX_PPS must be a positive number"

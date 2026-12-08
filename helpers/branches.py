@@ -7,7 +7,7 @@
                                                                                  write the file sent to the processing node
 
 Every address of <nets> (DARKNET_NETS) is in exactly one branch: passive (never answered), r-irregular (SYN-ACK
-without TCP options, as Spoki) or r-regular (SYN-ACK like a Linux host). The split is random, 2 : 1 : 1, and made
+without TCP options) or r-regular (SYN-ACK like a Linux host). The split is random, 2 : 1 : 1, and made
 inside groups of GROUP consecutive addresses, so that every part of the range gets all three branches (a plain random
 draw can by chance put most answered addresses at one end, and scanners do prefer some positions).
 
